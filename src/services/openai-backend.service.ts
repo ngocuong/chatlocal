@@ -313,8 +313,7 @@ export class OpenAIBackendAPI {
         throw new Error(`Token invalidated HTTP 401 (${path}): ${errText}`);
       }
       if (res.status === 429) {
-        // Hourly message cap of the ChatGPT account: tell the user plainly and keep the account marked healthy.
-        throw Object.assign(new Error(RATE_LIMIT_MESSAGE), { statusCode: 429, code: "rate_limited", upstream: errText });
+        throw Object.assign(new Error(RATE_LIMIT_MESSAGE), { statusCode: 429, code: "rate_limited", retryAfter: res.headers.get("retry-after") });
       }
       throw new Error(`Conversation upstream error HTTP ${res.status}: ${errText}`);
     }
@@ -413,7 +412,7 @@ export class OpenAIBackendAPI {
     };
   }
 
-  async listModels(upstreamOnly = false): Promise<Array<{ id: string; object: string; created: number; owned_by: string }>> {
+  async listModels(upstreamOnly = false): Promise<Array<{ id: string; title?:string; object: string; created: number; owned_by: string }>> {
     await this.bootstrap();
     const isAuth = !!this.accessToken;
     const path = isAuth
@@ -445,13 +444,13 @@ export class OpenAIBackendAPI {
     ];
 
     if (!res.ok) {
-      if (upstreamOnly) throw new Error(`Model discovery failed: ${res.status}`);
+      if (upstreamOnly) throw Object.assign(Error(`Model discovery failed: ${res.status}`), {statusCode:res.status,retryAfter:res.headers.get("retry-after")});
       return standardModels;
     }
 
     try {
-      const data = (await res.json()) as { models?: Array<{ slug?: string; created?: number; owned_by?: string }> };
-      const modelMap = new Map<string, { id: string; object: string; created: number; owned_by: string }>();
+      const data = (await res.json()) as { models?: Array<{ slug?: string; title?:string; created?: number; owned_by?: string }> };
+      const modelMap = new Map<string, { id: string; title?:string; object: string; created: number; owned_by: string }>();
 
       // Put standard public models first
       for (const m of upstreamOnly ? [] : standardModels) {
@@ -464,6 +463,7 @@ export class OpenAIBackendAPI {
           if (item.slug && !modelMap.has(item.slug)) {
             modelMap.set(item.slug, {
               id: item.slug,
+              ...(upstreamOnly&&typeof item.title==="string"?{title:item.title}:{}),
               object: "model",
               created: item.created || Math.floor(Date.now() / 1000),
               owned_by: item.owned_by || "chatgpt",

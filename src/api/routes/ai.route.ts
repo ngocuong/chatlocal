@@ -72,6 +72,17 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
+    const sessionToken = req.headers["x-chatlocal-session-token"];
+    if (sessionToken !== undefined) {
+      const address = req.raw.socket.remoteAddress;
+      if (address !== "127.0.0.1" && address !== "::1" && address !== "::ffff:127.0.0.1") {
+        return reply.status(403).send({ error: { message: "Session overrides require a local connection." } });
+      }
+      if (body.stream || typeof sessionToken !== "string" || !/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(sessionToken)) {
+        return reply.status(400).send({ error: { message: "Invalid ChatGPT session override." } });
+      }
+    }
+
     if (body.stream) {
       reply.raw.setHeader("Content-Type", "text/event-stream; charset=utf-8");
       reply.raw.setHeader("Cache-Control", "no-cache");
@@ -96,12 +107,18 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const response = await handleChatCompletion(body);
+      const response = await handleChatCompletion(body, sessionToken);
       return reply.send(response);
     } catch (err) {
-      logger.error("Non-stream error:", err);
-      return reply.status((err as {statusCode?:number}).statusCode||502).send({
-        error: { message: (err as Error).message, type: "upstream_error", code:(err as {code?:string}).code },
+      if (!sessionToken) logger.error("Non-stream error:", err);
+      const message = (err as Error).message;
+      const status = (err as {statusCode?:number}).statusCode;
+      if (sessionToken) {
+        const sessionStatus = status || Number(message.match(/HTTP (401|403)\b/)?.[1]) || 502;
+        return reply.status(sessionStatus).send({ error: { message: "ChatGPT session request failed." } });
+      }
+      return reply.status(status || 502).send({
+        error: { message, type: "upstream_error", code:(err as {code?:string}).code },
       });
     }
   });

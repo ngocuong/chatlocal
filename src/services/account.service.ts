@@ -4,7 +4,7 @@ import { logger } from "../utils/logger.util.js";
 
 export class AccountService {
   private accounts = new Map<string, AccountData>();
-  private roundRobinIndex = 0;
+
 
   constructor() {
     this.reloadAccounts();
@@ -137,31 +137,47 @@ export class AccountService {
     return updated;
   }
 
-  async getAvailableAccount(): Promise<AccountData | null> {
-    const all = Array.from(this.accounts.values()).filter(
-      (a) => a.status !== "disabled" && a.status !== "error"
-    );
-    if (all.length === 0) return null;
+  state(acc: AccountData) {
+    if (acc.status === "disabled" || acc.status === "error") return acc.status;
+    if (this.isTokenExpired(acc.access_token, 0) && !acc.refresh_token) return "expired";
+    if (acc.status === "limited" && Date.parse(acc.restore_at || "") > Date.now()) return "limited";
+    return "normal";
+  }
 
-    // Filter normal status first
-    const normalAccounts = all.filter((a) => a.status === "normal");
-    const pool = normalAccounts.length > 0 ? normalAccounts : all;
-
-    // Round-robin selection
-    this.roundRobinIndex = (this.roundRobinIndex + 1) % pool.length;
-    let selected = pool[this.roundRobinIndex];
-
-    // Check if token is expired and refresh if possible
-    if (this.isTokenExpired(selected.access_token) && selected.refresh_token) {
-      try {
-        const refreshed = await this.refreshToken(selected.access_token);
-        if (refreshed) selected = refreshed;
-      } catch (err) {
-        logger.warn(`Failed auto-refresh for account ${selected.email}:`, err);
+  async getAvailableAccount(skip = new Set<string>()): Promise<AccountData | null> {
+    for (const acc of this.listAccounts()) {
+      if (skip.has(acc.access_token) || this.state(acc) !== "normal") continue;
+      if (acc.status === "limited") this.updateAccount(acc.access_token, {status:"normal", restore_at:null});
+      if (this.isTokenExpired(acc.access_token) && acc.refresh_token) {
+        const refreshed = await this.refreshToken(acc.access_token).catch(() => null);
+        if (refreshed) return refreshed;
+        if (this.isTokenExpired(acc.access_token, 0)) continue;
       }
+      return acc;
     }
+    return null;
+  }
 
-    return selected;
+  async chatAccount() {
+    const account = await this.getAvailableAccount();
+    if (account || !this.accounts.size) return account;
+    this.throwIfLimited();
+    throw Object.assign(Error("Không còn token khả dụng. Hãy kiểm tra token trong Cài đặt."), {statusCode:401});
+  }
+
+  private throwIfLimited() {
+    const next = this.listAccounts().filter(a => this.state(a) === "limited")
+      .map(a => Date.parse(a.restore_at!)).sort((a,b)=>a-b)[0];
+    if (next) throw Object.assign(Error("Các token khả dụng đều đang giới hạn. Thử lại từ " +
+      new Date(next).toLocaleString("vi-VN") + "."), {statusCode:429,code:"rate_limited"});
+  }
+
+  private markLimited(token:string, error:unknown) {
+    const retry = (error as {retryAfter?:string}).retryAfter;
+    const now = Date.now();
+    const until = retry && /^\d+$/.test(retry) ? now + Number(retry)*1000 : Date.parse(retry || "");
+    const restore = until > now && until < 8.64e15 ? until : now + 3600000;
+    this.updateAccount(token, {status:"limited", restore_at:new Date(restore).toISOString()});
   }
 
   async refreshToken(oldToken: string, force = false): Promise<AccountData | null> {
@@ -179,7 +195,7 @@ export class AccountService {
         ...acc,
         access_token,
         refresh_token: refresh_token || acc.refresh_token,
-        status: "normal",
+        status: acc.status === "limited" ? "limited" : "normal",
         invalid_count: 0,
         last_token_refresh_at: new Date().toISOString(),
         last_refresh_error: null,
@@ -237,13 +253,37 @@ export class AccountService {
     this.saveAccounts();
   }
 
-  async handleToken401(failedToken: string): Promise<AccountData | null> {
+  // Keep retries scoped to one request. A renewed OAuth token gets one chance.
+  accountRetry() {
+    const tried = new Set<string>();
+    const renewed = new Set<string>();
+    return async (token:string, err:unknown, started=false) => {
+      const {statusCode,message} = err as {statusCode?:number;message?:string};
+      tried.add(token);
+      if (statusCode === 429) {
+        this.markLimited(token,err);
+        if (started) return null;
+        const next = await this.getAvailableAccount(tried);
+        if (!next) this.throwIfLimited();
+        return next;
+      }
+      if (!started && (statusCode === 401 || /HTTP 401\b|Token invalidated/.test(message || ""))) {
+        const next = await this.handleToken401(token,tried,renewed);
+        return next;
+      }
+      this.markAccountUsed(token,false,message);
+      return null;
+    };
+  }
+
+  private async handleToken401(failedToken: string, tried:Set<string>, renewed:Set<string>): Promise<AccountData | null> {
     const acc = this.accounts.get(failedToken);
-    if (acc?.refresh_token) {
+    if (!renewed.has(failedToken) && acc?.refresh_token) {
       try {
         logger.warn(`Token 401 received for ${acc.email || "account"}. Attempting immediate OAuth refresh...`);
         const refreshed = await this.refreshToken(failedToken, true);
         if (refreshed) {
+          renewed.add(refreshed.access_token);
           logger.info(`Successfully auto-fixed token after 401 for ${acc.email || "account"}`);
           return refreshed;
         }
@@ -254,7 +294,8 @@ export class AccountService {
 
     // Mark failed account and fallback to next available in pool
     this.markAccountUsed(failedToken, false, "HTTP 401 Token Invalidated");
-    return this.getAvailableAccount();
+    this.updateAccount(failedToken, {status:"error"});
+    return this.getAvailableAccount(tried);
   }
 
   private refreshTimer: NodeJS.Timeout | null = null;

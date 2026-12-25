@@ -61,7 +61,7 @@ export class JsonStorage implements IStorage {
 
   saveAccounts(accounts: AccountData[]): void {
     try {
-      fs.writeFileSync(this.filePath, JSON.stringify(accounts, null, 2), "utf-8");
+      fs.writeFileSync(this.filePath, JSON.stringify(accounts, null, 2), {encoding:"utf-8",mode:0o600});
     } catch (err) {
       logger.error(`Failed to save accounts to ${this.filePath}:`, err);
     }

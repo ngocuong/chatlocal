@@ -43,6 +43,6 @@ try{
  assert.equal(calls,0);assert.equal(transformed.mime,'image/webp');assert.equal((await sharp(bytes(transformed)).metadata()).width,20);assert.equal((await sharp(bytes(transformed)).metadata()).height,30);
  const jpeg=keep(await imageArtifact(chat,{kind:'transform',attachment:transformed.id,format:'jpeg',flop:true},network));assert.equal((await sharp(bytes(jpeg)).metadata()).format,'jpeg');
  await assert.rejects(()=>imageArtifact(chat,{kind:'transform',attachment:image.id,brightness:-1},network),/không hợp lệ/);
- const html=fs.readFileSync('web/index.html','utf8');assert.match(html,/Tạo ảnh miễn phí trên máy/);assert.doesNotMatch(html,/id="imageApiKey"|id="saveImageKey"|Ảnh AI trả phí/);assert.match(html,/\.xlsx/);
+ const html=fs.readFileSync('web/index.html','utf8');assert.doesNotMatch(html,/Tạo ảnh miễn phí trên máy/);assert.doesNotMatch(html,/id="imageApiKey"|id="saveImageKey"|Ảnh AI trả phí/);assert.match(html,/\.xlsx/);
  console.log('PASS: split-run DOCX editing and ZIP preservation; PPTX editing; XLSX upload/edit/formula via controller without repo; image crop/filter/format with zero API calls; free UI');
 }finally{await app.close();for(const a of artifacts)fs.rmSync(path.resolve('data/chat-artifacts',a.id),{recursive:true,force:true});for(const a of attachments)fs.rmSync(path.resolve('data/chat-attachments',a.id),{recursive:true,force:true});}

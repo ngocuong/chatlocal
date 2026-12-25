@@ -31,6 +31,8 @@ AI cập nhật tiến độ qua `checkpoint` với `nextStep`, `remaining`, `no
 ## Chống lặp và quản lý dự án
 
 - Ghi nội dung giống hệt được bỏ qua, không chạm thời gian sửa file.
+- Với SRT, bộ điều khiển theo dõi cue đã đổi trong lượt hiện tại, giữ số cue và timestamp, chặn ghi lại cue cũ nếu người dùng chưa chỉ định cue đó để sửa. Nếu AI thử cùng thao tác bị chặn ba lần, lượt sẽ dừng ở trạng thái incomplete; nội dung đã lưu vẫn được giữ.
+- Đọc cùng một vùng của nguồn dài bị chặn sau hai lần trả nội dung; lặp lại thao tác đã bị chặn ba lần sẽ dừng lượt và báo chưa hoàn thành.
 - Lệnh giống hệt còn chạy được nối lại qua job hiện có; không tạo tiến trình trùng.
 - Lệnh đã thành công trên revision và file theo dõi không đổi được tái sử dụng. Muốn chạy lại cần `reason` cụ thể; sau sửa code có thể chạy lại bình thường. Đây là cơ chế hỗ trợ, không phải chứng minh tất cả file trong project đều không đổi.
 - File thay đổi từ lần đọc trước chặn ghi đè; yêu cầu đọc lại. Terminal vẫn có thể sửa file nên cần kiểm tra hiện trạng trước bước sau.

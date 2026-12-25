@@ -111,13 +111,14 @@ export async function* handleChatCompletionStream(
   const completionId = `chatcmpl-${randomUUID().replace(/-/g, "")}`;
   const created = Math.floor(Date.now() / 1000);
 
-  let account = await accountService.getAvailableAccount();
+  let account = await accountService.chatAccount();
   let token = account ? account.access_token : "";
   let backend = new OpenAIBackendAPI(token, account?.proxy);
 
   let sentRole = false;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const retry = accountService.accountRetry();
+  while (true) {
     try {
       for await (const delta of streamConversationDeltas(backend, messages, upstreamModel)) {
         if (!sentRole) {
@@ -192,22 +193,12 @@ export async function* handleChatCompletionStream(
       }
       return;
     } catch (err) {
-      const errMsg = (err as Error).message || "";
-      const is401 = errMsg.includes("401") || errMsg.includes("Token invalidated");
-
-      if (is401 && !sentRole && attempt === 0 && token) {
-        logger.warn(`Stream encountered 401 on initial handshake. Auto-refreshing token...`);
-        const newAccount = await accountService.handleToken401(token);
-        if (newAccount) {
-          account = newAccount;
-          token = account.access_token;
-          backend = new OpenAIBackendAPI(token, account.proxy);
-          continue; // Retry with refreshed/healthy account!
-        }
-      }
-
-      if (token && (err as {statusCode?:number}).statusCode !== 429) {
-        accountService.markAccountUsed(token, false, errMsg);
+      const next = token && await retry(token, err, sentRole);
+      if (next) {
+        account = next;
+        token = next.access_token;
+        backend = new OpenAIBackendAPI(token, next.proxy);
+        continue;
       }
       logger.error("Chat completion stream error:", err);
       throw err;
@@ -216,7 +207,8 @@ export async function* handleChatCompletionStream(
 }
 
 export async function handleChatCompletion(
-  req: ChatCompletionRequest
+  req: ChatCompletionRequest,
+  sessionToken?: string
 ): Promise<ChatCompletionResponse> {
   const requestedModel = req.model || "auto";
   const upstreamModel = resolveModelSlug(requestedModel);
@@ -224,11 +216,12 @@ export async function handleChatCompletion(
   const completionId = `chatcmpl-${randomUUID().replace(/-/g, "")}`;
   const created = Math.floor(Date.now() / 1000);
 
-  let account = await accountService.getAvailableAccount();
-  let token = account ? account.access_token : "";
+  let account = sessionToken ? null : await accountService.chatAccount();
+  let token = sessionToken ?? account?.access_token ?? "";
   let backend = new OpenAIBackendAPI(token, account?.proxy);
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const retry = accountService.accountRetry();
+  while (true) {
     try {
       const fullText = await collectConversationText(backend, messages, upstreamModel);
 
@@ -236,7 +229,7 @@ export async function handleChatCompletion(
       const promptTokens = estimateTokens(promptText);
       const completionTokens = estimateTokens(fullText);
 
-      if (token) {
+      if (account) {
         accountService.markAccountUsed(token, true);
       }
 
@@ -262,27 +255,17 @@ export async function handleChatCompletion(
         },
       };
     } catch (err) {
-      const errMsg = (err as Error).message || "";
-      const is401 = errMsg.includes("401") || errMsg.includes("Token invalidated");
-
-      if (is401 && attempt === 0 && token) {
-        logger.warn(`Encountered 401 on completion. Auto-refreshing token...`);
-        const newAccount = await accountService.handleToken401(token);
-        if (newAccount) {
-          account = newAccount;
-          token = account.access_token;
-          backend = new OpenAIBackendAPI(token, account.proxy);
-          continue; // Retry with refreshed/healthy account!
-        }
+      const next = account && await retry(token, err);
+      if (next) {
+        account = next;
+        token = next.access_token;
+        backend = new OpenAIBackendAPI(token, next.proxy);
+        continue;
       }
-
-      if (token && (err as {statusCode?:number}).statusCode !== 429) {
-        accountService.markAccountUsed(token, false, errMsg);
-      }
-      logger.error("Chat completion error:", err);
+      if (!sessionToken) logger.error("Chat completion error:", err);
       throw err;
     }
   }
 
-  throw new Error("Chat completion failed after token auto-fix retry");
+
 }

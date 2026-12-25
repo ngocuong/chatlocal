@@ -21,3 +21,24 @@ venv/
 *.ckpt
 *.pt
 *.pth
+
+# Private documents, subtitles and exports
+*.[pP][dD][fF]
+*.[dD][oO][cC]*
+*.[xX][lL][sS]*
+*.[pP][pP][tT]*
+*.[sS][rR][tT]
+*.[vV][tT][tT]
+*.[cC][sS][vV]
+*.[tT][sS][vV]
+*.rtf
+*.odt
+*.ods
+*.odp
+*.pages
+*.numbers
+*.key
+*.pem
+*.zip
+*.sqlite*
+*.db

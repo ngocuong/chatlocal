@@ -1,3 +1,4 @@
+import {discoverFreeModels} from "../services/local-model-policy.service.js";
 import { localRoutes } from "./routes/local.route.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +33,7 @@ export function createServer(): FastifyInstance {
   });
 
   // Register routes
-  app.register(localRoutes);
+  app.register(localRoutes,{discoverModels:discoverFreeModels});
   app.register(aiRoutes);
   app.register(accountRoutes);
   app.register(oauthRoutes);

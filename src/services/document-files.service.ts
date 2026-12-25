@@ -14,7 +14,7 @@ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs') as typeof import('pp
 const exec=promisify(execFile);
 function officeZip(buffer:Buffer){const zip=new AdmZip(buffer),entries=zip.getEntries();if(entries.length>3000||entries.reduce((n,e)=>n+e.header.size,0)>60*1024*1024)throw Error('Tài liệu giải nén quá lớn.');return zip;}
 const decodeXML=(s:string)=>s.replace(/&#(x[0-9a-f]+|\d+);/gi,(_,n)=>String.fromCodePoint(n[0]==='x'?parseInt(n.slice(1),16):Number(n))).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');
-export async function extractDocument(name:string,buffer:Buffer):Promise<string>{
+export async function extractDocument(name:string,buffer:Buffer,{maxPages=100,maxChars=150000}={}):Promise<string>{
  const ext=path.extname(name).toLowerCase();
  if(ext==='.xlsx'){officeZip(buffer);const book=new ExcelJS.Workbook();await book.xlsx.load(buffer as any);let output='';for(const sheet of book.worksheets){output+='Sheet: '+sheet.name+'\n';sheet.eachRow(row=>{if(output.length<150000)output+=row.number+': '+Array.from({length:Math.min(row.cellCount,200)},(_,i)=>{const cell=row.getCell(i+1);return cell.address+'='+cell.text+(cell.formula?' [formula: '+cell.formula+']':'')}).join(' | ')+'\n'});}return output.slice(0,150000)+(output.length>150000?'\n[Nội dung đã cắt]':'');}
  if(ext==='.docx'){officeZip(buffer);return (await mammoth.extractRawText({buffer})).value;}
@@ -23,28 +23,52 @@ export async function extractDocument(name:string,buffer:Buffer):Promise<string>
  const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');
  const pdf=await pdfjs.getDocument({data:new Uint8Array(buffer),useSystemFonts:true,isEvalSupported:false}).promise;
  const sections:string[]=[],temp=fs.mkdtempSync(path.join(os.tmpdir(),'local-pdf-'));
- try{for(let i=1;i<=Math.min(pdf.numPages,100);i++){
+ const vision=[path.resolve('data/bin/ImageText')].find(f=>fs.existsSync(f));
+ const tesseract=['/opt/homebrew/bin/tesseract','/usr/local/bin/tesseract','/usr/bin/tesseract'].find(f=>fs.existsSync(f));
+ let chars=0;
+ try{for(let i=1;i<=Math.min(pdf.numPages,maxPages);i++){
   const page=await pdf.getPage(i),content=await page.getTextContent();
   let text=content.items.map(item=>'str' in item?item.str+('hasEOL' in item&&item.hasEOL?'\n':' '):'').join('');
-  if(!text.trim()&&fs.existsSync(path.resolve('data/bin/ImageText'))){try{const canvas=await import('@napi-rs/canvas');const view=page.getViewport({scale:1.5});const image=canvas.createCanvas(Math.ceil(view.width),Math.ceil(view.height));await page.render({canvas:image as any,canvasContext:image.getContext('2d') as any,viewport:view}).promise;const file=path.join(temp,i+'.png');fs.writeFileSync(file,image.toBuffer('image/png'));const ocr=await exec(path.resolve('data/bin/ImageText'),[file],{timeout:30000,maxBuffer:1024*1024});text=JSON.parse(ocr.stdout).text||'';}catch{text='[Trang ảnh: không đọc được OCR, cần kiểm tra trang gốc]';}}
-  sections.push('Trang '+i+'\n'+(text||'[Không có văn bản trích xuất được]'));page.cleanup();
-  if(sections.join('\n').length>150000){sections.push('[Nội dung vượt giới hạn đọc; chỉ có phần đầu tài liệu]');break;}
- }if(pdf.numPages>100)sections.push('[Chỉ đọc 100/'+pdf.numPages+' trang]');return sections.join('\n\n');
+  if(!text.trim()&&(vision||tesseract)){
+   const file=path.join(temp,i+'.png');
+   try{
+    const canvas=await import('@napi-rs/canvas');
+    const size=page.getViewport({scale:1});
+    const scale=Math.min(2,4000/Math.max(size.width,size.height));
+    const viewport=page.getViewport({scale});
+    const image=canvas.createCanvas(Math.ceil(viewport.width),Math.ceil(viewport.height));
+    await page.render({canvas:image as any,canvasContext:image.getContext('2d') as any,viewport}).promise;
+    fs.writeFileSync(file,image.toBuffer('image/png'));
+    const options={timeout:30000,maxBuffer:1024*1024};
+    if(vision){
+     try{text=JSON.parse((await exec(vision,[file],options)).stdout).text||'';}catch{text='';}
+    }
+    if(!text.trim()&&tesseract)text=(await exec(tesseract,[file,'stdout','-l','vie+eng'],options)).stdout;
+   }catch{text='[Trang ảnh: không đọc được OCR, cần kiểm tra trang gốc]';}
+   finally{fs.rmSync(file,{force:true});}
+  }
+  if(!text.trim())text='[Không trích xuất được chữ trên trang này, cần kiểm tra ảnh gốc hoặc OCR]';
+  sections.push('Trang '+i+'\n'+text);page.cleanup();
+  chars+=sections[sections.length-1].length+2;
+  if(chars>maxChars&&i<pdf.numPages){sections.push('[Nội dung vượt giới hạn đọc; chỉ có phần đầu tài liệu]');break;}
+ }if(pdf.numPages>maxPages&&sections.length===maxPages)sections.push('[Chỉ đọc '+maxPages+'/'+pdf.numPages+' trang]');return sections.join('\n\n');
  }finally{await pdf.destroy();fs.rmSync(temp,{recursive:true,force:true});}
 }
 export type SheetValue=string|number|boolean|null|{formula:string;result?:number};
 export type DocumentSpec={format:'docx'|'pptx'|'xlsx'|'pdf';title:string;attachment?:string;replacements?:Array<{find:string;replace:string}>;cells?:Array<{sheet:string;cell:string;value:SheetValue}>;sheets?:Array<{name:string;rows:SheetValue[][]}>;sections?:Array<{heading?:string;paragraphs?:string[];bullets?:string[];table?:string[][]}>;slides?:Array<{title:string;body?:string;bullets?:string[];notes?:string}>};
-export async function createDocument(spec:DocumentSpec):Promise<Buffer>{
- if(!spec||typeof spec.title!=='string'||!spec.title.trim()||JSON.stringify(spec).length>200000)throw Error('Nội dung tài liệu không hợp lệ.');
+export async function createDocument(spec:DocumentSpec,mode:'standard'|'study-guide'='standard'):Promise<Buffer>{
+ const guide=mode==='study-guide'&&(spec?.format==='pdf'||spec?.format==='docx');
+ const maxSections=guide?1000:200;
+ if(!spec||typeof spec.title!=='string'||!spec.title.trim()||JSON.stringify(spec).length>(guide?2000000:200000))throw Error('Nội dung tài liệu không hợp lệ.');
  if(spec.format==='xlsx'){
   if(!Array.isArray(spec.sheets)||!spec.sheets.length||spec.sheets.length>50)throw Error('Excel cần 1–50 sheet.');
   const book=new ExcelJS.Workbook();book.creator='Chat trên máy';
   for(const item of spec.sheets){const sheet=book.addWorksheet(item.name);if(!Array.isArray(item.rows)||item.rows.length>10000)throw Error('Sheet tối đa 10000 hàng.');for(const row of item.rows){if(!Array.isArray(row)||row.length>200)throw Error('Hàng tối đa 200 ô.');row.forEach(validateSheetValue);sheet.addRow(row);}sheet.getRow(1).font={bold:true};sheet.columns.forEach(col=>col.width=22);}
   return Buffer.from(await book.xlsx.writeBuffer());
  }
- if(spec.format==='pdf')return createPdf(spec);
+ if(spec.format==='pdf')return createPdf(spec,maxSections);
  if(spec.format==='docx'){
-  if(!Array.isArray(spec.sections)||!spec.sections.length||spec.sections.length>200)throw Error('Word cần có nội dung sections.');
+  if(!Array.isArray(spec.sections)||!spec.sections.length||spec.sections.length>maxSections)throw Error('Word cần có nội dung sections.');
   return Packer.toBuffer(styledDocx(spec));
  }
  if(spec.format!=='pptx'||!Array.isArray(spec.slides)||!spec.slides.length||spec.slides.length>100)throw Error('PowerPoint cần 1–100 slide.');
@@ -91,8 +115,8 @@ section{margin-bottom:14pt}h2{font-size:14pt;color:#1e3a8a;margin:18pt 0 8pt;pad
 ul{margin:0 0 8pt;padding-left:16pt}li{margin-bottom:3pt}table{width:100%;border-collapse:collapse;margin:6pt 0 10pt;font-size:9.5pt;break-inside:auto}tr{break-inside:avoid}
 th{background:#1e3a8a;color:#fff;text-align:left;font-weight:600;padding:5pt 6pt}td{padding:5pt 6pt;border-bottom:1px solid #e2e8f0;vertical-align:top}tbody tr:nth-child(even) td{background:#f1f5f9}`;
 // Same section schema as DOCX, rendered by the installed Chrome for proper Vietnamese text shaping.
-async function createPdf(spec:DocumentSpec):Promise<Buffer>{
- if(!Array.isArray(spec.sections)||!spec.sections.length||spec.sections.length>200)throw Error('PDF cần có nội dung sections.');
+async function createPdf(spec:DocumentSpec,maxSections:number):Promise<Buffer>{
+ if(!Array.isArray(spec.sections)||!spec.sections.length||spec.sections.length>maxSections)throw Error('PDF cần có nội dung sections.');
  const body=spec.sections.map(section=>{
   const [head,...rows]=section.table||[];
   const table=head?`<table><thead><tr>${head.map(c=>'<th>'+escapeHTML(c)+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(c=>'<td>'+escapeHTML(c)+'</td>').join('')+'</tr>').join('')}</tbody></table>`:'';
@@ -100,7 +124,8 @@ async function createPdf(spec:DocumentSpec):Promise<Buffer>{
   return `<section>${section.heading?'<h2>'+escapeHTML(section.heading)+'</h2>':''}${(section.paragraphs||[]).map(t=>'<p>'+escapeHTML(t)+'</p>').join('')}${bullets}${table}</section>`;
  }).join('');
  const html=`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHTML(spec.title)}</title><style>${pdfStyle}</style></head><body><header><h1>${escapeHTML(spec.title)}</h1><p>${new Date().toLocaleDateString('vi-VN')}</p></header>${body}</body></html>`;
- const browser=await chromium.launch({channel:'chrome',headless:true}).catch(()=>chromium.launch({headless:true})).catch(()=>{throw Error('Chưa tạo được PDF: cần Google Chrome trên máy.')});
+ const browser=await chromium.launch({channel:'chrome',headless:true}).catch(()=>chromium.launch({headless:true})).catch(()=>null);
+ if(!browser)return (await import('./pdf-renderer.service.js')).renderLocalPdf(spec);
  try{
   const context=await browser.newContext({javaScriptEnabled:false});await context.route('**/*',route=>route.request().url().startsWith('data:')?route.continue():route.abort());
   const page=await context.newPage();await page.setContent(html,{waitUntil:'load'});
