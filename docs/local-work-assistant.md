@@ -1,5 +1,17 @@
 # Trợ lý công việc local
 
+## Chọn ChatGPT hoặc AI qua API
+
+1. Bấm tên model ở thanh trên cùng, chọn **Thêm / quản lý API**. Bạn cũng có thể mở **Cài đặt → Quản lý AI qua API**.
+2. Điền **Base URL** (ví dụ `https://api.example.com/v1`), **Tên model** theo đúng mã nhà cung cấp và **API Key**. Chọn **Lưu và chọn**. Bạn có thể thêm nhiều model và sửa hoặc xóa từng mục.
+3. Chọn một model trong nhóm **ChatGPT** hoặc **AI qua API**. Chatlocal nhớ lựa chọn theo cuộc trò chuyện. Nếu model đã bị gỡ, hãy chọn lại trước khi gửi tin.
+
+Chatlocal gọi `POST {Base URL}/chat/completions` với Bearer token và `stream: false`. Nếu đã dán cả đuôi `/chat/completions`, ứng dụng tự bỏ phần trùng. Dùng HTTPS cho dịch vụ bên ngoài. HTTP chỉ dùng cho localhost, 127.0.0.1 hoặc [::1]. Lưu cấu hình không gọi nhà cung cấp. Gửi tin mới có thể phát sinh phí.
+
+Model API hoạt động độc lập với token ChatGPT. Model nhận ngữ cảnh chat và nội dung tệp liên quan. Trong **Công việc**, model đã chọn còn nhận yêu cầu lập kế hoạch, kết quả công cụ và yêu cầu kiểm tra. Chỉ chọn nhà cung cấp bạn tin tưởng và model có thể trả lệnh JSON đúng định dạng. Khi API lỗi, Chatlocal không tự chuyển nhà cung cấp.
+
+Khóa lưu dạng văn bản trong `data/.env.api-models.json` (hoặc thư mục `DATA_DIR` đã cấu hình), quyền tệp 0600 trên macOS và Linux. Không chia sẻ tệp này. Khi sửa cùng Base URL, để trống ô API Key để giữ khóa. Khi đổi Base URL, hãy nhập lại khóa.
+
 ## Nguồn sự thật và hướng dẫn hệ thống
 
 Hướng dẫn chạy thật: `workSystemPrompt` trong `src/services/work-memory.service.ts`.

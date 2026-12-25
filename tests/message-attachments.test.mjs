@@ -2,6 +2,7 @@ import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:asser
 const html=fs.readFileSync('web/index.html','utf8');
 class Element{constructor(tag='div'){this.tag=tag;this.children=[];this.dataset={};this.style={};this.classList={add(){}};this.value='';this.checked=false;this.scrollHeight=100;this.isConnected=true;}append(...items){for(const item of items){item.parentElement=this;this.children.push(item)}}replaceChildren(){this.children=[]}setAttribute(){}remove(){}focus(){}}
 const nodes=new Map();const document={createElement:t=>new Element(t),querySelector:s=>{if(!nodes.has(s))nodes.set(s,new Element());return nodes.get(s)}};
+document.querySelector('#model').value='api:example';
 const thread=new Element(),input=new Element(),send=new Element();input.value='Thêm chữ vào ảnh này';
 const image={id:'image-123',name:'Ảnh Việt Nam.png',type:'image'};let request;
 let copied='';const session={id:'chat-1'};
@@ -13,6 +14,7 @@ vm.runInContext('renderAttachments()',context);assert.equal(nodes.get('#attachme
 await nodes.get('#form').onsubmit({preventDefault(){}});
 assert.equal(nodes.get('#attachments').children.length,0,'Composer should clear after sending');
 const message=thread.children[0],preview=message.children.find(c=>c.className==='message-attachment');assert.ok(preview);assert.equal(preview.children[0].tag,'img');assert.match(preview.children[0].src,/image-123/);assert.match(preview.href,/chat=chat-1/);
+assert.equal(request.model,'api:example');
 assert.equal(request.attachments[0],image.id,'Server still gets image for follow-up edits');
 const history=vm.runInContext('history',context);assert.equal(history[0].attachments[0].id,image.id);assert.equal(vm.runInContext('chatAttachments.length',context),1);assert.equal(vm.runInContext('pendingAttachments.length',context),0);
 thread.replaceChildren();context.restored=JSON.parse(JSON.stringify(history[0]));vm.runInContext('add(restored.role,restored.content,false,restored.turnId,restored.workspace,restored.attachments)',context);assert.equal(thread.children[0].children.find(c=>c.className==='message-attachment').children[0].tag,'img');
