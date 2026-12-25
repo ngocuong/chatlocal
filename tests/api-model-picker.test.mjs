@@ -79,3 +79,58 @@ test('a delayed ChatGPT catalog does not override a saved selection',async()=>{
   assert.equal(select.value,'api:saved');
   assert.equal(select.children[1].children[0].textContent,'My AI');
 });
+
+const stored={id:'api:original',baseUrl:'https://example.test/v1',model:'first',backend:'api'};
+test('editing keeps the saved key by default, with explicit rotation and cancel',async()=>{
+  const {context,get,calls}=picker();
+  const key=get('#apiKey'),form=get('#apiForm');
+  context.editApiModel(stored);
+  assert.equal(get('#apiSavedKey').hidden,false);
+  assert.match(get('#apiSavedKeyText').textContent,/đã lưu/);
+  assert.equal(get('#apiKeyEntry').hidden,true);
+  assert.equal(key.disabled,true);
+  get('#changeApiKey').onclick();
+  assert.equal(key.required,true);
+  assert.equal(key.disabled,false);
+  key.value='do-not-save';
+  get('#keepApiKey').onclick();
+  assert.equal(key.value,'');
+  assert.equal(key.disabled,true);
+  key.value='unwanted-autofill';
+  get('#apiModelName').value='renamed';
+  await form.onsubmit({preventDefault(){}});
+  assert.equal(calls.at(-1).body.id,stored.id);
+  assert.equal(calls.at(-1).body.model,'renamed');
+  assert.ok(!('apiKey' in calls.at(-1).body));
+  context.editApiModel(stored);
+  get('#changeApiKey').onclick();
+  key.value='replacement-fixture';
+  await form.onsubmit({preventDefault(){}});
+  assert.equal(calls.at(-1).body.apiKey,'replacement-fixture');
+});
+
+test('a new destination requires a key, adding a sibling model sends only the source ID',async()=>{
+  const {context,get,calls}=picker();
+  const url=get('#apiBaseUrl');
+  context.editApiModel(stored);
+  url.value='https://different.test/v1';url.oninput();
+  assert.equal(get('#apiKeyHint').hidden,false);
+  assert.equal(get('#apiKey').required,true);
+  await get('#apiForm').onsubmit({preventDefault(){}});
+  assert.equal(calls.length,0);
+  url.value=stored.baseUrl+'/chat/completions/';url.oninput();
+  assert.equal(get('#apiKey').disabled,true);
+  get('#useApiKey').onclick();
+  assert.equal(url.readOnly,true);
+  assert.equal(get('#apiModelName').value,'');
+  assert.equal(get('#apiKeyEntry').hidden,true);
+  get('#apiModelName').value='second';
+  await get('#apiForm').onsubmit({preventDefault(){}});
+  const payload=calls.at(-1).body;
+  assert.equal(payload.reuseKeyFrom,stored.id);
+  assert.equal(payload.baseUrl,stored.baseUrl);
+  assert.ok(!('id' in payload||'apiKey' in payload));
+  context.editApiModel();
+  assert.equal(url.readOnly,false);
+  assert.equal(get('#apiKey').required,true);
+});

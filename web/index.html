@@ -34,6 +34,13 @@ header{flex-wrap:wrap;gap:8px}
 #apiForm h3{font-size:15px;margin-bottom:12px}
 #apiForm input{margin:6px 0 12px;font:inherit}
 #apiForm input:focus{outline:2px solid #a9c6e8}
+#apiForm [hidden]{display:none}
+#apiSavedKey{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:6px 0 10px;padding:10px 12px;border:1px solid #415c57;border-radius:10px;background:#1c2b29;color:#afe3d5}
+#apiSavedKey button,#keepApiKey{font-size:13px;padding:7px 11px;margin:0}
+#useApiKey{margin:0 0 6px;padding:7px 0;background:transparent;color:#acd9ff;text-align:left}
+#apiDialog #apiKeyHint{color:#eac995;margin:8px 0}
+.api-item .api-key-badge{font-size:12px;color:#a6e1d3;margin-left:8px;font-weight:500}
+#apiForm input:read-only{color:#b1bcc6}
 #saveApiModel{background:#eee;color:#171717;font-weight:600}
 #apiDialog button:disabled{opacity:.5;cursor:wait}
 @media(max-width:700px){
@@ -126,8 +133,17 @@ header{border-bottom:1px solid #30333b}
   <input id="apiBaseUrl" type="url" required maxlength="2048" placeholder="https://api.example.com/v1" spellcheck="false" autocapitalize="none">
   <label for="apiModelName">Tên model</label>
   <input id="apiModelName" required maxlength="256" placeholder="Mã model của nhà cung cấp" spellcheck="false" autocapitalize="none">
-  <label for="apiKey">API Key</label>
-  <input id="apiKey" type="password" required maxlength="8192" autocomplete="new-password" placeholder="Dán khóa API" spellcheck="false">
+  <div id="apiSavedKey" hidden>
+   <span><span aria-hidden="true">••••••••</span> <span id="apiSavedKeyText">API Key đã lưu</span></span>
+   <button type="button" id="changeApiKey">Đổi khóa</button>
+  </div>
+  <button type="button" id="useApiKey" hidden>＋ Thêm model cùng khóa</button>
+  <div id="apiKeyEntry">
+   <label id="apiKeyLabel" for="apiKey">API Key</label>
+   <p id="apiKeyHint" hidden>Base URL đã thay đổi. Nhập khóa cho địa chỉ mới hoặc khôi phục địa chỉ cũ để giữ khóa.</p>
+   <input id="apiKey" type="password" required maxlength="8192" autocomplete="new-password" placeholder="Dán khóa API" spellcheck="false">
+   <button type="button" id="keepApiKey" hidden>Giữ khóa cũ</button>
+  </div>
   <p>Khóa được lưu trên máy. Khi gửi tin, nhà cung cấp đã chọn sẽ nhận ngữ cảnh cuộc trò chuyện và nội dung tệp liên quan. Có thể phát sinh phí.</p>
   <div id="apiStatus" role="status"></div>
   <div class="dialog-actions">
@@ -160,6 +176,10 @@ const apiDialog=document.querySelector('#apiDialog'),apiForm=document.querySelec
 const apiBaseUrl=document.querySelector('#apiBaseUrl'),apiName=document.querySelector('#apiModelName');
 const apiKey=document.querySelector('#apiKey'),apiStatus=document.querySelector('#apiStatus');
 const saveApi=document.querySelector('#saveApiModel'),cancelApiEdit=document.querySelector('#cancelApiEdit');
+const apiSavedKey=document.querySelector('#apiSavedKey'),apiKeyEntry=document.querySelector('#apiKeyEntry');
+const changeApiKey=document.querySelector('#changeApiKey'),keepApiKey=document.querySelector('#keepApiKey');
+const useApiKey=document.querySelector('#useApiKey');
+let reuseSource=null,replacingKey=false;
 let chatModels=[],apiModels=[],chosenModel='',editingApi=null,apiRevision=0,chatRevision=0;
 
 function renderChatModels(){
@@ -219,16 +239,43 @@ async function refreshApiModels(){
  }
 }
 
-function editApiModel(entry){
- editingApi=entry||null;
+// The saved key never enters a browser field, even when a password manager autofills it.
+function sameApiBase(entry){
+ try{
+  const url=new URL(apiBaseUrl.value.trim());
+  const base=url.pathname.replace(/\/+$/,'').replace(/\/chat\/completions$/i,'').replace(/\/+$/,'');
+  return !url.username&&!url.password&&!url.search&&!url.hash&&url.origin+base===entry.baseUrl;
+ }catch{return false}
+}
+function renderApiKey(){
+ const source=editingApi||reuseSource;
+ const changed=!!source&&!sameApiBase(source);
+ const saved=!!source&&!changed&&!replacingKey;
+ apiSavedKey.hidden=!saved;apiKeyEntry.hidden=saved;
+ apiKey.disabled=saved;apiKey.required=!saved;
+ if(saved)apiKey.value='';
+ document.querySelector('#apiSavedKeyText').textContent=reuseSource?'Dùng khóa đã lưu của '+reuseSource.model:'API Key đã lưu trên máy';
+ document.querySelector('#apiKeyHint').hidden=!changed;
+ document.querySelector('#apiKeyLabel').textContent=source?'API Key mới':'API Key';
+ changeApiKey.hidden=!!reuseSource;
+ keepApiKey.hidden=!replacingKey||changed;
+ useApiKey.hidden=!editingApi||!saved;
+}
+apiBaseUrl.oninput=()=>{apiStatus.textContent='';renderApiKey()};
+changeApiKey.onclick=()=>{replacingKey=true;apiKey.value='';renderApiKey();apiKey.focus()};
+keepApiKey.onclick=()=>{replacingKey=false;apiStatus.textContent='';renderApiKey();changeApiKey.focus()};
+useApiKey.onclick=()=>editApiModel(null,editingApi);
+function editApiModel(entry,source=null){
+ editingApi=entry||null;reuseSource=source;replacingKey=false;
  apiStatus.textContent='';
- apiBaseUrl.value=entry?.baseUrl||'';
+ apiBaseUrl.value=entry?.baseUrl||source?.baseUrl||'';
+ apiBaseUrl.readOnly=!!source;
  apiName.value=entry?.model||'';
- apiKey.value='';apiKey.required=!entry;
- apiKey.placeholder=entry?'Để trống để giữ khóa nếu Base URL không đổi':'Dán khóa API';
- document.querySelector('#apiFormTitle').textContent=entry?'Sửa model':'Thêm model';
- cancelApiEdit.hidden=!entry;
- apiBaseUrl.focus();
+ apiKey.value='';renderApiKey();
+ document.querySelector('#apiFormTitle').textContent=entry?'Sửa model':source?'Thêm model cùng khóa':'Thêm model';
+ cancelApiEdit.hidden=!entry&&!source;
+ cancelApiEdit.textContent=source?'Hủy':'Hủy sửa';
+ if(source||entry)apiName.focus();else apiBaseUrl.focus();
 }
 function renderApiList(){
  const list=document.querySelector('#apiList');list.replaceChildren();
@@ -238,6 +285,8 @@ function renderApiList(){
   row.className='api-item';
   name.textContent=entry.model;url.textContent=entry.baseUrl;
   name.title=entry.model;url.title=entry.baseUrl;
+  const badge=document.createElement('span');badge.className='api-key-badge';badge.textContent='✓ Đã lưu khóa';
+  name.append(badge);
   info.append(name,url);
   const edit=document.createElement('button'),remove=document.createElement('button');
   edit.textContent='Sửa';remove.textContent='Xóa';
@@ -248,7 +297,7 @@ function renderApiList(){
    remove.disabled=true;
    try{
     await localRequest('/local-api-models/remove',{id:entry.id});
-    if(editingApi?.id===entry.id)editApiModel();
+    if(editingApi?.id===entry.id||reuseSource?.id===entry.id)editApiModel();
     await refreshApiModels();
    }catch(error){apiStatus.textContent=error.message}finally{remove.disabled=false}
   };
@@ -263,16 +312,22 @@ document.querySelector('#apiSettings').onclick=()=>{
  openApiSettings();
 };
 cancelApiEdit.onclick=()=>editApiModel();
-apiDialog.addEventListener('close',()=>{apiKey.value='';editingApi=null});
+apiDialog.addEventListener('close',()=>{apiKey.value='';editingApi=null;reuseSource=null;replacingKey=false});
 apiForm.onsubmit=async event=>{
  event.preventDefault();
  if(saveApi.disabled)return;
  saveApi.disabled=true;apiStatus.textContent='';
  try{
   const previous=editingApi,chat=activeId;
-  const {model}=await localRequest('/local-api-models',{
-   id:previous?.id,baseUrl:apiBaseUrl.value.trim(),model:apiName.value.trim(),apiKey:apiKey.value.trim()
-  });
+  renderApiKey();
+  const payload={baseUrl:apiBaseUrl.value.trim(),model:apiName.value.trim()};
+  if(previous)payload.id=previous.id;
+  if(reuseSource)payload.reuseKeyFrom=reuseSource.id;
+  if(!apiKey.disabled){
+   if(!apiKey.value.trim()){apiStatus.textContent='Hãy nhập API Key hoặc giữ khóa đã lưu.';apiKey.focus();return}
+   payload.apiKey=apiKey.value.trim();
+  }
+  const {model}=await localRequest('/local-api-models',payload);
   apiKey.value='';
   ++apiRevision;
   apiModels=apiModels.filter(m=>m.id!==previous?.id&&m.id!==model.id);

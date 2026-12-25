@@ -131,3 +131,52 @@ test('timeout aborts the outstanding API request', async t=>{
   assert.equal(result.statusCode,504);
   assert.ok(signal.aborted);
 });
+
+test('rename, reopen and reuse a saved key only at the exact same endpoint', async t=>{
+  const {apiModels,dir,send} = await setup(t);
+  const save = body => send('/local-api-models',body);
+  const initial = apiModels.save(sample);
+  const renamed = await save({id:initial.id,baseUrl:initial.baseUrl+'/',model:'example/renamed'});
+  assert.equal(renamed.statusCode,200);
+  const saved = renamed.json().model;
+  const reopened = new ApiModelStore(dir);
+  assert.equal(reopened.get(saved.id).apiKey,sample.apiKey);
+  assert.equal(reopened.list().length,1);
+  const fromSaved = {reuseKeyFrom:saved.id,baseUrl:sample.baseUrl,model:'example/second'};
+  for(const baseUrl of ['https://other.example.test/v1','https://example.test/other','https://example.test:8443/v1']){
+    assert.equal((await save({...fromSaved,baseUrl})).statusCode,400);
+  }
+  assert.equal((await save({...fromSaved,apiKey:'another-fixture'})).statusCode,400);
+  assert.equal((await save({...fromSaved,reuseKeyFrom:'api:stale'})).statusCode,404);
+  const second = await save(fromSaved);
+  assert.equal(second.statusCode,200);
+  assert.ok(!second.body.includes(sample.apiKey));
+  assert.equal(reopened.list().length,2);
+  const newId = second.json().model.id;
+  assert.notEqual(saved.id,newId);
+  assert.equal((await save({...saved,apiKey:'replacement-fixture'})).statusCode,200);
+  assert.equal(reopened.get(saved.id).apiKey,'replacement-fixture');
+  assert.equal(reopened.get(newId).apiKey,sample.apiKey);
+  await send('/local-api-models/remove',{id:saved.id});
+  assert.equal(reopened.get(newId).apiKey,sample.apiKey);
+  const auth = [];
+  t.mock.method(globalThis,'fetch',async(_,opts)=>{
+    auth.push(opts.headers.Authorization);
+    return Response.json(answer('OK'));
+  });
+  assert.equal((await send('/local-agent',{model:newId,messages})).statusCode,200);
+  assert.deepEqual(auth,['Bearer '+sample.apiKey]);
+});
+
+test('529 shows overload guidance, preserves the saved credential and does not auto-retry',async t=>{
+  const {apiModels,dir,send,chatCalls} = await setup(t);
+  const entry = apiModels.save(sample);
+  const fetch = t.mock.method(globalThis,'fetch',async()=>new Response(sample.apiKey,{status:529}));
+  const result = await send('/local-agent',{model:entry.id,messages});
+  assert.equal(result.statusCode,503);
+  assert.match(result.json().error.message,/quá tải.*529/);
+  assert.doesNotMatch(result.body,/Base URL|fixture-only-key/);
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(chatCalls.length,0);
+  assert.equal(new ApiModelStore(dir).get(entry.id).apiKey,sample.apiKey);
+});

@@ -10,7 +10,9 @@ Chatlocal gọi `POST {Base URL}/chat/completions` với Bearer token và `strea
 
 Model API hoạt động độc lập với token ChatGPT. Model nhận ngữ cảnh chat và nội dung tệp liên quan. Trong **Công việc**, model đã chọn còn nhận yêu cầu lập kế hoạch, kết quả công cụ và yêu cầu kiểm tra. Chỉ chọn nhà cung cấp bạn tin tưởng và model có thể trả lệnh JSON đúng định dạng. Khi API lỗi, Chatlocal không tự chuyển nhà cung cấp.
 
-Khóa lưu dạng văn bản trong `data/.env.api-models.json` (hoặc thư mục `DATA_DIR` đã cấu hình), quyền tệp 0600 trên macOS và Linux. Không chia sẻ tệp này. Khi sửa cùng Base URL, để trống ô API Key để giữ khóa. Khi đổi Base URL, hãy nhập lại khóa.
+Khóa lưu dạng văn bản trong `data/.env.api-models.json` (hoặc thư mục `DATA_DIR` đã cấu hình), quyền tệp 0600 trên macOS và Linux. Không chia sẻ tệp này. Khi bấm **Sửa**, dòng **API Key đã lưu trên máy** cho biết Chatlocal sẽ dùng lại khóa. Bạn có thể đổi tên model rồi lưu ngay. Chỉ bấm **Đổi khóa** khi muốn thay khóa. Bấm **Giữ khóa cũ** để hủy việc thay khóa trước khi lưu.
+
+Để dùng cùng khóa cho model khác, bấm **Sửa → Thêm model cùng khóa**, nhập tên model mới rồi chọn **Lưu và chọn**. Hai cấu hình độc lập sau khi lưu. Khóa cũ chỉ dùng được cho cùng Base URL. Khi đổi địa chỉ, hãy nhập khóa cho địa chỉ mới. Lỗi HTTP 529 báo nhà cung cấp quá tải. Hãy đợi rồi thử lại, khóa đã lưu vẫn còn.
 
 ## Nguồn sự thật và hướng dẫn hệ thống
 

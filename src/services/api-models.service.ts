@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config } from './config.service.js';
 
 type ApiModel = { id: string; baseUrl: string; model: string; apiKey: string };
-export type ModelInput = Partial<Record<keyof ApiModel, unknown>>;
+export type ModelInput = Partial<Record<keyof ApiModel | 'reuseKeyFrom', unknown>>;
 
 function invalid(message: string, statusCode = 400): never {
   throw Object.assign(new Error(message), { statusCode });
@@ -81,9 +81,18 @@ export class ApiModelStore {
       invalid('Model này đã có ở Base URL trên. Chọn Sửa để đổi khóa.', 409);
     }
     const supplied = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    // Resolve saved credentials only on the server, scoped to the exact normalized endpoint.
     const sameBase = previous?.baseUrl === baseUrl;
-    if (!supplied && previous && !sameBase) invalid('Hãy nhập lại API Key khi đổi Base URL.');
-    const apiKey = supplied || (sameBase ? previous?.apiKey : '');
+    let source = previous;
+    if (input.reuseKeyFrom !== undefined) {
+      if (previous || supplied) invalid('Chỉ chọn một nguồn API Key.');
+      source = entries.find(item => item.id === input.reuseKeyFrom);
+      if (!source) invalid('Model chứa khóa đã thay đổi hoặc bị xóa. Hãy chọn lại.', 404);
+    }
+    if (!supplied && source && source.baseUrl !== baseUrl) {
+      invalid('Khóa cũ vẫn được lưu. Hãy nhập khóa cho Base URL mới.');
+    }
+    const apiKey = supplied || source?.apiKey;
     if (!apiKey || apiKey.length > 8192 || !/^[!-~]+$/.test(apiKey)) invalid('Hãy nhập API Key hợp lệ.');
     // A different destination must not inherit other conversations' provider selection.
     const id = previous && sameBase && previous.model === model ? previous.id : 'api:' + randomUUID();
@@ -124,6 +133,7 @@ export async function completeViaApi(
       await response.body?.cancel();
       const status = response.status;
       if ([401, 403].includes(status)) return failure(status, 'API từ chối truy cập. Kiểm tra API Key và quyền dùng model.');
+      if (status === 529) return failure(503, 'Nhà cung cấp đang quá tải (HTTP 529). Khóa API vẫn được lưu. Hãy thử lại sau ít phút.');
       if (status === 429) return failure(status, 'API đã đạt giới hạn. Kiểm tra hạn mức hoặc thử lại sau.');
       return failure(502, 'Nhà cung cấp trả lỗi HTTP ' + status + '. Kiểm tra Base URL và tên model.');
     }
